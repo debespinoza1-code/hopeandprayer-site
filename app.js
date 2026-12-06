@@ -83,6 +83,7 @@ async function loadReadings() {
 async function loadReflection() {
   const box = document.getElementById("reflectionContainer");
   if (!box) return;
+  const hasStaticReflection = Boolean(box.querySelector("#searchable-reflection"));
 
   try {
     const path = window.location.pathname;
@@ -97,56 +98,61 @@ async function loadReflection() {
     if (!res.ok) throw new Error("Reflection request failed: " + res.status);
 
     const data = await res.json();
-    const reflectionUrl = window.location.href.split("#")[0];
+    if (path.startsWith("/reflections/")) {
+      const reflectionUrl = hasStaticReflection
+        ? document.querySelector('link[rel="canonical"]').href
+        : new URL(path, "https://hopeandprayer.org").href;
 
-    let metaDescription = document.querySelector('meta[name="description"]');
-    if (!metaDescription) {
-      metaDescription = document.createElement("meta");
-      metaDescription.setAttribute("name", "description");
-      document.head.appendChild(metaDescription);
+      let metaDescription = document.querySelector('meta[name="description"]');
+      if (!metaDescription) {
+        metaDescription = document.createElement("meta");
+        metaDescription.setAttribute("name", "description");
+        document.head.appendChild(metaDescription);
+      }
+
+      const bodySummary = String(data.body || "")
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, 150);
+
+      const seoDescription = data.theme
+        ? `Catholic reflection on ${data.scripture ? data.scripture + ": " : ""}${data.theme}.`
+        : bodySummary
+          ? `${bodySummary}${bodySummary.length >= 150 ? "…" : ""}`
+          : "Catholic reflections on Scripture, prayer, faith, and finding your way back to God.";
+
+      metaDescription.setAttribute("content", seoDescription);
+      let canonical = document.querySelector('link[rel="canonical"]');
+      if (!canonical) {
+        canonical = document.createElement("link");
+        canonical.setAttribute("rel", "canonical");
+        document.head.appendChild(canonical);
+      }
+      if (!hasStaticReflection) canonical.setAttribute("href", reflectionUrl);
+
+      if (data.title && data.date) {
+        const articleSchema = {
+          "@context": "https://schema.org",
+          "@type": "Article",
+          "headline": data.title,
+          "description": seoDescription,
+          "articleSection": data.theme || "Catholic Reflection",
+          "datePublished": data.date,
+          "mainEntityOfPage": reflectionUrl,
+          "publisher": {
+            "@type": "Organization",
+            "name": "Hope & Prayer"
+          }
+        };
+        const schemaScript = document.createElement("script");
+        schemaScript.type = "application/ld+json";
+        schemaScript.textContent = JSON.stringify(articleSchema);
+        document.head.appendChild(schemaScript);
+      }
+
+      if (data.title) document.title = `${data.title} | Hope & Prayer`;
     }
-
-    const bodySummary = String(data.body || "")
-      .replace(/\s+/g, " ")
-      .trim()
-      .slice(0, 150);
-
-    const seoDescription = data.theme
-      ? `Catholic reflection on ${data.scripture ? data.scripture + ": " : ""}${data.theme}.`
-      : bodySummary
-        ? `${bodySummary}${bodySummary.length >= 150 ? "…" : ""}`
-        : "Catholic reflections on Scripture, prayer, faith, and finding your way back to God.";
-
-    metaDescription.setAttribute("content", seoDescription);
-    let canonical = document.querySelector('link[rel="canonical"]');
-    if (!canonical) {
-      canonical = document.createElement("link");
-      canonical.setAttribute("rel", "canonical");
-      document.head.appendChild(canonical);
-    }
-    canonical.setAttribute("href", reflectionUrl);
-
-    if (data.title && data.date) {
-      const articleSchema = {
-        "@context": "https://schema.org",
-        "@type": "Article",
-        "headline": data.title,
-        "description": seoDescription,
-        "articleSection": data.theme || "Catholic Reflection",
-        "datePublished": data.date,
-        "mainEntityOfPage": reflectionUrl,
-        "publisher": {
-          "@type": "Organization",
-          "name": "Hope & Prayer"
-        }
-      };
-      const schemaScript = document.createElement("script");
-      schemaScript.type = "application/ld+json";
-      schemaScript.textContent = JSON.stringify(articleSchema);
-      document.head.appendChild(schemaScript);
-    }
-
-    if (data.title) document.title = `${data.title} | Hope & Prayer`;
+    if (hasStaticReflection) return;
     if (window.location.pathname.startsWith("/reflections/")) {
       const reflectionHeading = box.previousElementSibling;
       if (reflectionHeading && reflectionHeading.tagName === "H2") {
@@ -169,6 +175,7 @@ async function loadReflection() {
     box.innerHTML = opening + body + prayer;
   } catch (err) {
     console.error(err);
+    if (hasStaticReflection) return;
     box.innerHTML = `<p>No reflection yet.</p><p style="font-size:.8rem;">${escapeHtml(String(err))}</p>`;
   }
 }

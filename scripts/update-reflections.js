@@ -82,6 +82,10 @@ console.log(`Updated site using ${files.length} reflection(s).`);
 // Generate search-engine-friendly HTML for each reflection
 const templatePath = "index.html";
 const htmlTemplate = fs.readFileSync(templatePath, "utf8");
+const reflectionSlot = /(<div\s+id="reflectionContainer"\s*>)[^<]*(<\/div>)/;
+if (!reflectionSlot.test(htmlTemplate)) {
+  throw new Error("Missing reflectionContainer placeholder in index.html");
+}
 
 reflections.forEach((item) => {
   const title = item.title || "Catholic Reflection";
@@ -106,34 +110,33 @@ reflections.forEach((item) => {
 
   html = html.replace(
     /<title>[\s\S]*?<\/title>/,
-    `<title>${escapeHtml(title)} | Hope & Prayer</title>`
+    () => `<title>${escapeHtml(title)} | Hope &amp; Prayer</title>`
   );
 
   html = html.replace(
     /<meta name="description"[^>]*>/,
-    `<meta name="description" content="${escapeHtml(description)}">`
+    () => `<meta name="description" content="${escapeHtml(description)}">`
   );
 
   html = html.replace(
     /<link rel="canonical"[^>]*>/,
-    `<link rel="canonical" href="${url}">`
+    () => `<link rel="canonical" href="${escapeHtml(url)}">`
   );
-const reflectionContent = `
-  <article id="searchable-reflection">
-    <h2>${escapeHtml(title)}</h2>
-    <p>${escapeHtml(item.opening || "")}</p>
-    ${String(item.body || "")
-      .split(/\n\s*\n/)
-      .map(p => `<p>${escapeHtml(p)}</p>`)
-      .join("\n")}
-    <p><strong>Prayer:</strong> ${escapeHtml(item.prayer || "")}</p>
-  </article>
-`;
-
-html = html.replace(
-  '<div id="reflectionContainer">Loading reflection...</div>',
-  `<div id="reflectionContainer">${reflectionContent}</div>`
-);
+  const paragraphs = String(item.body || "").trim().split(/\n\s*\n/)
+    .filter(Boolean).map((p) => `<p>${escapeHtml(p).replace(/\r?\n/g, "<br>")}</p>`).join("\n");
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(item.date || "")
+    ? new Intl.DateTimeFormat("en-US", { dateStyle: "long", timeZone: "UTC" }).format(new Date(item.date))
+    : "";
+  html = html.replace(/<h2>Today’s Reflection<\/h2>/, () =>
+    `<h2>${escapeHtml(date ? date + " — " + title : title)}</h2>`);
+  const reflectionContent = [
+    '<article id="searchable-reflection">',
+    item.opening ? `<p><em>${escapeHtml(item.opening)}</em></p>` : "",
+    paragraphs,
+    item.prayer ? `<p><strong>Prayer:</strong> ${escapeHtml(item.prayer)}</p>` : "",
+    "</article>"
+  ].filter(Boolean).join("\n");
+  html = html.replace(reflectionSlot, (_, open, close) => open + reflectionContent + close);
   fs.writeFileSync(path.join(outputDir, "index.html"), html);
 });
 
