@@ -54,6 +54,9 @@ fs.writeFileSync(
   JSON.stringify(reflections, null, 2) + "\n"
 );
 
+// Netlify serves generated index.html pages at directory URLs ending in a slash.
+const reflectionCanonical = (slug) =>
+  `https://hopeandprayer.org/reflections/${encodeURIComponent(slug)}/`;
 const sitemapUrls = reflections
   .map((item) => {
     const lastmod = item.date
@@ -61,7 +64,7 @@ const sitemapUrls = reflections
       : "";
 
     return `  <url>
-    <loc>https://hopeandprayer.org${item.url}</loc>${lastmod}
+    <loc>${reflectionCanonical(item.slug)}</loc>${lastmod}
   </url>`;
   })
   .join("\n");
@@ -95,7 +98,7 @@ reflections.forEach((item) => {
     "Daily Catholic reflection on Scripture, prayer, and faith."
   ).replace(/\s+/g, " ").slice(0, 155);
 
-  const url = `https://hopeandprayer.org${item.url}`;
+  const url = reflectionCanonical(item.slug);
   const outputDir = path.join(".", "reflections", item.slug);
 
   fs.mkdirSync(outputDir, { recursive: true });
