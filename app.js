@@ -84,6 +84,7 @@ async function loadReflection() {
   const box = document.getElementById("reflectionContainer");
   if (!box) return;
   const hasStaticReflection = Boolean(box.querySelector("#searchable-reflection"));
+  if (hasStaticReflection) return;
 
   try {
     const path = window.location.pathname;
@@ -186,7 +187,7 @@ async function loadReflection() {
 // ----------------------------
 async function loadReflectionLibrary() {
   const section = document.getElementById("reflectionLibrary");
-  if (!section) return;
+  if (!section || section.dataset.staticLibrary === "true") return;
 
   try {
     const res = await fetch("/content/reflections/index.json", { cache: "no-store" });
@@ -235,7 +236,7 @@ async function loadReflectionLibrary() {
         if (typeof item.url !== "string" || !item.url.trim()) return;
         const li = document.createElement("li");
         const link = document.createElement("a");
-        link.href = item.url; // Preserve the original URL from index.json
+        link.href = item.url.endsWith("/") ? item.url : item.url + "/";
         link.textContent = `${item.date} — ${item.title || "Reflection"}`;
         li.appendChild(link);
         list.appendChild(li);
