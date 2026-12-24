@@ -26,10 +26,11 @@ const reflections = files.map((file) => {
   return {
     ...data,
     slug,
-    url: `/reflections/${slug}`
+    url: `/reflections/${encodeURIComponent(slug)}/`
   };
 });
 
+reflections.sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")) || b.slug.localeCompare(a.slug));
 const newest = reflections[0];
 
 fs.writeFileSync(
@@ -82,65 +83,112 @@ fs.writeFileSync(sitemapPath, sitemap);
 
 console.log(`Updated site using ${files.length} reflection(s).`);
 
-// Generate search-engine-friendly HTML for each reflection
-const templatePath = "index.html";
-const htmlTemplate = fs.readFileSync(templatePath, "utf8");
-const reflectionSlot = /(<div\s+id="reflectionContainer"\s*>)[^<]*(<\/div>)/;
-if (!reflectionSlot.test(htmlTemplate)) {
-  throw new Error("Missing reflectionContainer placeholder in index.html");
+// Generate search-engine-friendly pages from the unmodified reflection records.
+// Netlify uses --build so the homepage is rendered at deploy time, not committed.
+const htmlTemplate = fs.readFileSync("index.html", "utf8");
+const escapeHtml = (value) => String(value || "")
+  .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+  .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+const plain = (value) => String(value || "").replace(/\s+/g, " ").trim();
+const displayDate = (date) => /^\d{4}-\d{2}-\d{2}$/.test(date || "")
+  ? new Intl.DateTimeFormat("en-US", { dateStyle: "long", timeZone: "UTC" }).format(new Date(date))
+  : "";
+const monthName = (key) => new Intl.DateTimeFormat("en-US", {
+  month: "long", year: "numeric", timeZone: "UTC"
+}).format(new Date(key + "-01"));
+const limit = (text, length) => text.length <= length ? text : text.slice(0, length - 1).replace(/\s+\S*$/, "") + "…";
+const replaceRequired = (html, pattern, replacement) => {
+  if (!pattern.test(html)) throw new Error("Missing template slot: " + pattern);
+  return html.replace(pattern, () => replacement);
+};
+
+function articleMetadata(item) {
+  const title = plain(item.title) || "Catholic Reflection";
+  // Use a short citation from the supplied text; don't invent a passage for older reflections.
+  const references = plain(item.scripture).split(/Additional Scripture|Reflection inspired/i)[0];
+  const gospels = references.match(/\b(?:Matthew|Mark|Luke|John|Mt|Mk|Lk|Jn)\.?\s+\d+:\d+[a-z]?(?:\s*[–-]\s*\d+(?::\d+)?[a-z]?)?/gi);
+  const context = gospels ? gospels.at(-1) : displayDate(item.date);
+  const seoTitle = `${title} | Catholic Reflection${context ? (gospels ? " on " : " · ") + context : ""} | Hope & Prayer`;
+  const summary = plain(item.theme) || plain(item.opening) || plain(item.body);
+  const description = limit(`${title} — Catholic reflection${gospels ? " on " + context : " · " + displayDate(item.date)}. ${summary || ""}`, 160);
+  return { title, seoTitle, description, url: reflectionCanonical(item.slug) };
 }
 
-reflections.forEach((item) => {
-  const title = item.title || "Catholic Reflection";
-  const description = (
-    item.theme ||
-    item.opening ||
-    "Daily Catholic reflection on Scripture, prayer, and faith."
-  ).replace(/\s+/g, " ").slice(0, 155);
+const bySlug = new Map(reflections.map(item => [item.slug, item]));
+const topics = [
+  ["Finding God in anxiety and uncertainty", ["2026-10-04-relentless-anxiety","2026-10-11-we-can-trust-god-while-trembling","2026-12-03-god-please-take-over","2026-10-17-when-words-fail-us","2026-12-16-today-i-dont-know"]],
+  ["Rediscovering your Catholic faith", ["2026-11-05-rejoice-with-me","2026-10-22-how-do-i-meet-god","2026-10-10-why-would-god-love-me","2026-10-12-in-christ-there-is-freedom"]],
+  ["Catholic feast days and traditions", ["2026-12-12-our-lady","2026-11-22-quas-primas","2026-11-09-the-church-before-the-cathedral","2026-11-02-for-all-souls","2026-12-13-gaudete"]]
+];
+const archiveLink = (item, showDate = false) => `<li><a href="${escapeHtml(item.url)}">${showDate ? escapeHtml(displayDate(item.date)) + " — " : ""}${escapeHtml(plain(item.title) || "Reflection")}</a></li>`;
+const topicHtml = topics.map(([heading, slugs]) => {
+  const items = slugs.map(slug => bySlug.get(slug)).filter(Boolean);
+  return items.length ? `<details class="reflection-month"><summary>${escapeHtml(heading)}</summary><ul class="reflection-month-list">${items.map(i => archiveLink(i)).join("")}</ul></details>` : "";
+}).join("");
+const groups = new Map();
+for (const item of reflections) {
+  const month = /^\d{4}-\d{2}-\d{2}$/.test(item.date || "") ? item.date.slice(0, 7) : "undated";
+  if (!groups.has(month)) groups.set(month, []);
+  groups.get(month).push(item);
+}
+const library = `<section id="reflectionLibrary" data-static-library="true">
+  <h2>Catholic Reflection Library</h2>
+  <p class="library-intro">Catholic reflections on Scripture, prayer, faith, and everyday life. Browse by topic or month.</p>
+  <h3>Explore reflections by topic</h3>${topicHtml}
+  <h3>Browse by month</h3>
+  ${[...groups.entries()].map(([month, items], index) =>
+    `<details class="reflection-month"${index === 0 ? " open" : ""}><summary>${month === "undated" ? "Other reflections" : monthName(month)} (${items.length} ${items.length === 1 ? "reflection" : "reflections"})</summary><ul class="reflection-month-list">${items.map(item => archiveLink(item, true)).join("")}</ul></details>`).join("\n")}
+</section>`;
 
-  const url = reflectionCanonical(item.slug);
-  const outputDir = path.join(".", "reflections", item.slug);
-
-  fs.mkdirSync(outputDir, { recursive: true });
-
-  const escapeHtml = (value) => String(value || "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-
-  let html = htmlTemplate;
-
-  html = html.replace(
-    /<title>[\s\S]*?<\/title>/,
-    () => `<title>${escapeHtml(title)} | Hope &amp; Prayer</title>`
-  );
-
-  html = html.replace(
-    /<meta name="description"[^>]*>/,
-    () => `<meta name="description" content="${escapeHtml(description)}">`
-  );
-
-  html = html.replace(
-    /<link rel="canonical"[^>]*>/,
-    () => `<link rel="canonical" href="${escapeHtml(url)}">`
-  );
+function reflectionContent(item) {
   const paragraphs = String(item.body || "").trim().split(/\n\s*\n/)
-    .filter(Boolean).map((p) => `<p>${escapeHtml(p).replace(/\r?\n/g, "<br>")}</p>`).join("\n");
-  const date = /^\d{4}-\d{2}-\d{2}$/.test(item.date || "")
-    ? new Intl.DateTimeFormat("en-US", { dateStyle: "long", timeZone: "UTC" }).format(new Date(item.date))
-    : "";
-  html = html.replace(/<h2>Today’s Reflection<\/h2>/, () =>
-    `<h2>${escapeHtml(date ? date + " — " + title : title)}</h2>`);
-  const reflectionContent = [
+    .filter(Boolean).map(p => `<p>${escapeHtml(p).replace(/\r?\n/g, "<br>")}</p>`).join("\n");
+  return [
     '<article id="searchable-reflection">',
     item.opening ? `<p><em>${escapeHtml(item.opening)}</em></p>` : "",
     paragraphs,
     item.prayer ? `<p><strong>Prayer:</strong> ${escapeHtml(item.prayer)}</p>` : "",
+    item.scripture ? `<p class="scripture-references"><strong>Scripture:</strong> ${escapeHtml(item.scripture).replace(/\r?\n/g, "<br>")}</p>` : "",
     "</article>"
   ].filter(Boolean).join("\n");
-  html = html.replace(reflectionSlot, (_, open, close) => open + reflectionContent + close);
-  fs.writeFileSync(path.join(outputDir, "index.html"), html);
-});
+}
+function commonHtml(item) {
+  let html = replaceRequired(htmlTemplate, /<section id="reflectionLibrary">[\s\S]*?<\/section>/, library);
+  html = replaceRequired(html, /(<div\s+id="reflectionContainer"\s*>)[^<]*<\/div>/,
+    `<div id="reflectionContainer">${reflectionContent(item)}</div>`);
+  return html.replace(/app\.js\?v=[^"]+/, "app.js?v=20261224-1");
+}
 
+for (const item of reflections) {
+  const { title, seoTitle, description, url } = articleMetadata(item);
+  const date = displayDate(item.date);
+  const outputDir = path.join("reflections", item.slug);
+  fs.mkdirSync(outputDir, { recursive: true });
+  let html = commonHtml(item);
+  html = replaceRequired(html, /<title>[\s\S]*?<\/title>/, `<title>${escapeHtml(seoTitle)}</title>`);
+  html = replaceRequired(html, /<meta name="description"[^>]*>/, `<meta name="description" content="${escapeHtml(description)}">`);
+  html = replaceRequired(html, /<link rel="canonical"[^>]*>/, `<link rel="canonical" href="${escapeHtml(url)}">`);
+  html = replaceRequired(html, /<meta property="og:title"[^>]*>/, `<meta property="og:title" content="${escapeHtml(seoTitle)}">`);
+  html = replaceRequired(html, /<meta property="og:description"[^>]*>/, `<meta property="og:description" content="${escapeHtml(description)}">`);
+  html = replaceRequired(html, /<meta property="og:url"[^>]*>/, `<meta property="og:url" content="${escapeHtml(url)}">`);
+  html = replaceRequired(html, /<meta property="og:type"[^>]*>/, '<meta property="og:type" content="article">');
+  html = replaceRequired(html, /<script type="application\/ld\+json">[\s\S]*?<\/script>/,
+    '<script type="application/ld+json">' + JSON.stringify({
+      "@context": "https://schema.org", "@type": "Article",
+      headline: title, description, datePublished: item.date, mainEntityOfPage: url,
+      publisher: { "@type": "Organization", name: "Hope & Prayer" }
+    }).replace(/</g, "\\u003c") + '</script>');
+  // Archive pages contain one primary heading (the actual reflection title), and no unrelated daily reading.
+  html = replaceRequired(html, /<h1>Hope &amp; Prayer<\/h1>/, '<div class="site-brand"><a href="/">Hope &amp; Prayer</a></div>');
+  html = replaceRequired(html, /<section>\s*<h2 id="readingsDate">[\s\S]*?<\/section>/, "");
+  html = replaceRequired(html, /<h2>Today’s Reflection<\/h2>/,
+    `<h1 class="reflection-heading">${escapeHtml(title)}</h1>${date ? `<p class="reflection-date"><time datetime="${escapeHtml(item.date)}">${escapeHtml(date)}</time></p>` : ""}`);
+  fs.writeFileSync(path.join(outputDir, "index.html"), html);
+}
+if (process.argv.includes("--build")) {
+  const date = displayDate(newest.date);
+  const html = replaceRequired(commonHtml(newest), /<h2>Today’s Reflection<\/h2>/,
+    `<h2>Latest Reflection${date ? " — " + escapeHtml(date) : ""}</h2><h3><a href="${escapeHtml(newest.url)}">${escapeHtml(plain(newest.title) || "Reflection")}</a></h3>`);
+  fs.writeFileSync("index.html", html);
+}
 console.log("Generated reflection HTML pages.");
